@@ -12,6 +12,8 @@ Status: implemented
 
 普通布局复用目前关闭开关时的行为。原生页面继续使用 MaterialPageScaffold 和原有全局材质选择；不改网页链接分流、Cookie、验证码视口、历史恢复或渲染进程退出逻辑。全局回顶及脚注宿主既有的采样行为不属于旧开关控制范围，本次不把局部顶部采样退出描述成整个应用不存在 WebView 祖先采样层。
 
+普通内置网页后来也[退出这两个根采样宿主的录制](2026-12-14-webview-backdrop-isolation.md)，这不改变本篇的工具栏约束或旧版本验收范围。
+
 ## Existing note audit
 
 已检索 proposed、implemented、rejected 中的 WebView、网页高级材质、普通网页与顶部采样记录。[登录按钮与网页材质偏好](../../implemented/bug-fix/2026-10-16-login-button-double-click.md)部分重叠：本篇取代可选网页高级模式及其偏好契约，保留单次完成点击、验证码视口和历史验收事实。[顶部材质](../../implemented/feature/2026-10-16-page-toolbar-material.md)部分重叠：保留原生页面材质与采样隔离约束，网页改为固定普通布局。两篇均保留独立决定，不归档。网页链接、外部应用打开、SVG 签名和编辑面板记录不定义本次移除的网页顶部开关，保持原决策；未发现同主题待实施或被否提案。

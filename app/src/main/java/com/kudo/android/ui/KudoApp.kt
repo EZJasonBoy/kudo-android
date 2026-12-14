@@ -89,11 +89,11 @@ fun KudoApp(app: AppContainer, incomingUrl: String? = null, linkSequence: Long =
     val display by app.settings.display.collectAsStateWithLifecycle()
     var darkStatusIcons by remember { mutableStateOf<Boolean?>(null) }
     KudoTheme(display, darkStatusIcons) {
+        val nav = rememberNavController()
         ReportingConsentPrompt(reporting)
         EditorToolBackdropHost {
         VerificationHost(app.client, app.userAgent) {
-        ArticleFootnoteHost {
-        QuickScrollToTopHost {
+        ReaderSafeBackdropHosts(nav) {
         val account = model("account") { AccountViewModel(app) }
         // 分类目录与「所有类别/所有标签」二级页共享同一实例，避免展开页重新加载
         val directory = model("community-directory") { CommunityDirectoryViewModel(app.repository) }
@@ -102,7 +102,6 @@ fun KudoApp(app: AppContainer, incomingUrl: String? = null, linkSequence: Long =
         val sessionStable = account.sessionReady && !account.checkingSession
         SideEffect { if (sessionStable) MiniAppTasks.account(account.user?.id) }
         val homeUpdate = model("home-update") { HomeUpdateViewModel(GitHubUpdates()::latest) }
-        val nav = rememberNavController()
         // 与账号同生命周期：进入二级页面再返回时 root destination 会重建，Store 必须存活以保留各页位置、顶部状态和统计快照
         val tabNavigation = remember(account.user?.id) { TabNavigationStore() }
         val topicTransitions = remember(nav, account.user?.id) { TopicTransitions(nav) }
@@ -424,7 +423,7 @@ fun KudoApp(app: AppContainer, incomingUrl: String? = null, linkSequence: Long =
                             sort = vm::sort, showAbout = vm::showAbout, dismissAbout = vm::dismissAbout, retryAbout = vm::retryAbout,
                             loggedIn = account.user != null) }
                     }
-                    composable("web?url={url}", arguments = listOf(navArgument("url") { type = NavType.StringType })) { entry ->
+                    composable(IN_APP_WEB_ROUTE, arguments = listOf(navArgument("url") { type = NavType.StringType })) { entry ->
                         key(account.user?.id) {
                             WebScreen(entry.arguments!!.getString("url")!!, { nav.popBackStack() }, ::openBrowser,
                                 openApp = { appLinks.open(it, display.externalLinkMode) }, externalLinkMode = display.externalLinkMode,
@@ -593,7 +592,6 @@ fun KudoApp(app: AppContainer, incomingUrl: String? = null, linkSequence: Long =
             }
             }
             }
-        }
         }
         }
         }

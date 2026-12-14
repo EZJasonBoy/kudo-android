@@ -5,17 +5,20 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -32,9 +35,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kudo.android.data.GlassMode
 import com.kudo.android.ui.components.liquid.LiquidButton
 import com.kudo.android.ui.theme.LocalDisplaySettings
 import com.kudo.android.ui.topic.LocalReadingBlocked
+import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.coroutineScope
@@ -71,10 +76,10 @@ private class QuickScrollAccessory {
 }
 
 @Composable
-internal fun QuickScrollToTopHost(content: @Composable () -> Unit) {
+internal fun QuickScrollToTopHost(sampleBackdrop: Boolean = true, content: @Composable () -> Unit) {
     val targets = remember { mutableStateListOf<QuickScrollTarget>() }
     val accessories = remember { mutableStateListOf<QuickScrollAccessory>() }
-    val backdrop = rememberLayerBackdrop()
+    val backdrop = if (sampleBackdrop) rememberLayerBackdrop() else null
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
     val settings = LocalDisplaySettings.current
@@ -86,7 +91,8 @@ internal fun QuickScrollToTopHost(content: @Composable () -> Unit) {
         .maxByOrNull { it.bounds.width * it.bounds.height }
     Box(Modifier.fillMaxSize().onGloballyPositioned { bounds = it.boundsInWindow() }) {
         CompositionLocalProvider(LocalQuickScrollTargets provides targets, LocalQuickScrollAccessories provides accessories) {
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) { content() }
+            Box(Modifier.fillMaxSize().then(if (backdrop != null)
+                Modifier.layerBackdrop(backdrop).testTag("quick-scroll-backdrop-source") else Modifier)) { content() }
         }
         if (target != null) key(target) {
             val scope = rememberCoroutineScope()
@@ -111,14 +117,9 @@ internal fun QuickScrollToTopHost(content: @Composable () -> Unit) {
                         Box(Modifier.size(48.dp).testTag("quick-scroll-accessory").clickable(
                             enabled = !scrolling, interactionSource = null, indication = null,
                             onClick = { accessory?.onClick?.invoke() }), contentAlignment = Alignment.Center) {
-                            LiquidButton(onClick = null, isInteractive = false,
-                                backdrop = backdrop, mode = settings.glass, enabled = !scrolling,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                surfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = .3f),
-                                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(QuickScrollButtonSize)
-                                    .testTag("quick-scroll-accessory-surface")) {
-                                Icon(accessory?.icon ?: ScrollTopIcon, accessory?.description, Modifier.size(18.dp))
-                            }
+                            QuickScrollButtonSurface(backdrop, settings.glass, !scrolling,
+                                accessory?.icon ?: ScrollTopIcon, accessory?.description,
+                                Modifier.testTag("quick-scroll-accessory-surface"))
                         }
                     }
                     AnimatedVisibility(showTop, enter = fadeIn(), exit = fadeOut(),
@@ -130,18 +131,31 @@ internal fun QuickScrollToTopHost(content: @Composable () -> Unit) {
                                 try { target.scrollToTop() } finally { scrolling = false }
                             }
                         }), contentAlignment = Alignment.Center) {
-                            LiquidButton(onClick = null, isInteractive = false,
-                                backdrop = backdrop, mode = settings.glass, enabled = !scrolling,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                surfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = .3f),
-                                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(QuickScrollButtonSize)
-                                    .graphicsLayer { scaleX = scale; scaleY = scale }.testTag("quick-scroll-to-top-surface")) {
-                                Icon(ScrollTopIcon, "杩斿洖椤堕儴", Modifier.size(18.dp))
-                            }
+                            QuickScrollButtonSurface(backdrop, settings.glass, !scrolling, ScrollTopIcon, "返回顶部",
+                                Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.testTag("quick-scroll-to-top-surface"))
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickScrollButtonSurface(backdrop: Backdrop?, mode: GlassMode, enabled: Boolean,
+    icon: ImageVector, description: String?, modifier: Modifier) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    if (backdrop == null) {
+        Box(Modifier.size(QuickScrollButtonSize).then(modifier).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .92f)), contentAlignment = Alignment.Center) {
+            Icon(icon, description, Modifier.size(18.dp).testTag("quick-scroll-to-top-plain"),
+                tint = color.copy(alpha = if (enabled) 1f else .38f))
+        }
+    } else {
+        LiquidButton(onClick = null, isInteractive = false, backdrop = backdrop, mode = mode, enabled = enabled,
+            contentColor = color, surfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = .3f),
+            contentPadding = PaddingValues(0.dp), modifier = Modifier.size(QuickScrollButtonSize).then(modifier)) {
+            Icon(icon, description, Modifier.size(18.dp))
         }
     }
 }

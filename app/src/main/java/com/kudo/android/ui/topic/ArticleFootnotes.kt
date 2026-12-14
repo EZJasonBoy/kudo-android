@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.kudo.android.data.GlassMode
 import com.kudo.android.ui.components.liquid.LiquidModal
 import com.kudo.android.ui.components.liquid.LiquidModalAction
 import com.kudo.android.ui.theme.LocalDisplaySettings
+import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import org.jsoup.Jsoup
@@ -42,7 +45,7 @@ internal val LocalArticleFootnoteReference = staticCompositionLocalOf<((String) 
 
 /** A root host keeps a short post's dialog independent of LazyColumn item constraints. */
 @Composable
-internal fun ArticleFootnoteHost(content: @Composable () -> Unit) {
+internal fun ArticleFootnoteHost(sampleBackdrop: Boolean = true, content: @Composable () -> Unit) {
     val visibility = remember { MutableTransitionState(false) }
     var request by remember { mutableStateOf<FootnoteRequest?>(null) }
     val controller = remember {
@@ -55,17 +58,20 @@ internal fun ArticleFootnoteHost(content: @Composable () -> Unit) {
         if (visibility.isIdle && !visibility.currentState && !visibility.targetState) request = null
     }
     val showing = visibility.currentState || visibility.targetState
-    val backdrop = rememberLayerBackdrop()
+    val backdrop = if (sampleBackdrop) rememberLayerBackdrop() else null
     val glass = LocalDisplaySettings.current.glass
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)
+        Box(Modifier.fillMaxSize().then(if (backdrop != null)
+            Modifier.layerBackdrop(backdrop).testTag("article-footnote-backdrop-source") else Modifier)
             .then(if (showing) Modifier.clearAndSetSemantics {} else Modifier)
             .focusProperties { onEnter = { if (showing) cancelFocusChange() } }.focusGroup()) {
             CompositionLocalProvider(LocalArticleFootnotes provides controller,
                 LocalReadingBlocked provides (LocalReadingBlocked.current || showing), content = content)
         }
         val selected = request
-        if (selected != null) LiquidModal(visibility, "脚注 ${selected.note.label}", false, backdrop, glass,
+        // A footnote link can open a reader while the footnote is still fading out.
+        if (selected != null) LiquidModal(visibility, "脚注 ${selected.note.label}", false,
+            backdrop ?: emptyBackdrop(), if (backdrop != null) glass else GlassMode.TRANSLUCENT,
             dismiss = { visibility.targetState = false }, maxDialogHeightFraction = .7f,
             actions = { LiquidModalAction("关闭", { visibility.targetState = false }, Modifier.fillMaxWidth()) }) {
             CompositionLocalProvider(selected.locals) {

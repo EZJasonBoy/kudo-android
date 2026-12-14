@@ -5,6 +5,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.NavHostController
 
+private const val WEB_DESTINATION = "web"
+internal const val IN_APP_WEB_ROUTE = "$WEB_DESTINATION?url={url}"
+
+private fun webRoute(url: String) = "$WEB_DESTINATION?url=${Uri.encode(url)}"
+
 internal fun NavHostController.openWebPage(value: String, invalid: () -> Unit = {}, nativeConnect: Boolean = true,
     miniApp: ((String) -> Unit)? = null) {
     val url = LinuxDoLink.webUrl(value) ?: return invalid()
@@ -15,7 +20,7 @@ internal fun NavHostController.openWebPage(value: String, invalid: () -> Unit = 
         return openLinuxDoDestination(LinuxDoDestination.Apps, {})
     }
     if (miniApp != null && LinuxDoLink.parseContent(url) is LinuxDoDestination.MiniApp) return miniApp(url)
-    navigate("web?url=${Uri.encode(url)}")
+    navigate(webRoute(url))
 }
 
 internal fun NavHostController.openContentLink(value: String, home: () -> Unit, invalid: () -> Unit = {},
@@ -34,7 +39,7 @@ internal fun NavHostController.openLinuxDoDestination(target: LinuxDoDestination
         LinuxDoDestination.Unavailable -> navigate("unavailable") { launchSingleTop = true }
         LinuxDoDestination.Trust -> navigate("trust") { launchSingleTop = true }
         LinuxDoDestination.Apps -> navigate("apps") { launchSingleTop = true }
-        is LinuxDoDestination.MiniApp -> if (miniApp != null) miniApp(target.url) else navigate("web?url=${Uri.encode(target.url)}")
+        is LinuxDoDestination.MiniApp -> if (miniApp != null) miniApp(target.url) else navigate(webRoute(target.url))
         LinuxDoDestination.Home -> { home(); popBackStack("root", false) }
     }
 }

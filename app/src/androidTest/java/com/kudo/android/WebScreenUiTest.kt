@@ -6,15 +6,27 @@ import android.graphics.drawable.ColorDrawable
 import android.webkit.*
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.WindowCompat
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kudo.android.data.AndroidSessionCookies
 import com.kudo.android.data.DisplaySettings
@@ -23,6 +35,11 @@ import com.kudo.android.data.GlassMode
 import com.kudo.android.data.ThemeMode
 import com.kudo.android.ui.theme.KudoTheme
 import com.kudo.android.ui.components.QuickScrollToTopHost
+import com.kudo.android.ui.IN_APP_WEB_ROUTE
+import com.kudo.android.ui.ReaderSafeBackdropHosts
+import com.kudo.android.ui.openWebPage
+import com.kudo.android.ui.topic.ArticleFootnote
+import com.kudo.android.ui.topic.LocalArticleFootnotes
 import com.kudo.android.ui.web.WebScreen
 import org.junit.*
 import org.junit.Assert.*
@@ -175,6 +192,112 @@ class WebScreenUiTest {
         compose.onNodeWithTag("quick-scroll-to-top").assertIsDisplayed().performClick()
         compose.waitUntil(5000) { current().scrollY == 0 }
         compose.onNodeWithTag("quick-scroll-to-top").assertDoesNotExist()
+    }
+
+    @Test fun readerKeepsItsViewOutsideBothRootBackdropSourcesUntilExitCompletes() {
+        var settings by mutableStateOf(DisplaySettings())
+        showReaderInNavigation { settings }
+        assertBackdropSources(true)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("打开网页").performClick()
+            compose.mainClock.advanceTimeBy(80)
+            assertBackdropSources(false)
+            compose.onNodeWithTag("web-content").assertExists()
+        } finally { compose.mainClock.autoAdvance = true }
+        awaitPage("指南")
+        val view = compose.runOnIdle { current() }
+        val mainLoadsAtStart = mainLoads.get()
+        javascript("""
+            (() => {
+              document.body.style.minHeight = '6000px';
+              document.body.style.background = 'repeating-linear-gradient(#e6f3ff 0 150px, #fbe8e8 150px 300px)';
+              document.querySelector('h1').style.cssText = 'position:sticky;top:0;background:#fff';
+              return true;
+            })()
+        """.trimIndent())
+        compose.runOnUiThread { view.scrollTo(0, view.height * 2) }
+        compose.runOnUiThread { view.scrollBy(0, -60) }
+        compose.onNodeWithTag("quick-scroll-to-top").assertIsDisplayed()
+        compose.onNodeWithTag("quick-scroll-to-top-plain", useUnmergedTree = true).assertIsDisplayed()
+        assertBackdropSources(false)
+        compose.runOnIdle { settings = settings.copy(theme = ThemeMode.DARK, glass = GlassMode.BLUR) }
+        compose.runOnIdle {
+            assertSame(view, current())
+            assertEquals(1, views.size)
+            assertEquals(1, mainLoadsAtStart)
+            assertEquals(mainLoadsAtStart, mainLoads.get())
+            assertFalse(view.released)
+        }
+        compose.onNodeWithTag("quick-scroll-to-top").assertIsDisplayed().performClick()
+        compose.waitUntil(5000) { view.scrollY == 0 }
+
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithContentDescription("关闭网页").performClick()
+            compose.mainClock.advanceTimeBy(80)
+            assertBackdropSources(false)
+            compose.runOnIdle { assertFalse(view.released) }
+            compose.mainClock.advanceTimeBy(400)
+        } finally { compose.mainClock.autoAdvance = true }
+        assertBackdropSources(true)
+        compose.onNodeWithText("打开网页").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(view.released) }
+    }
+
+    @Test fun footnoteCanFinishClosingDuringWebEntranceAndReopenOnReturn() {
+        showReaderInNavigation { DisplaySettings() }
+        compose.onNodeWithText("打开脚注").performClick()
+        compose.onNodeWithText("脚注 1").assertIsDisplayed()
+        val link = compose.onNodeWithText("脚注里的网页")
+        val layouts = mutableListOf<TextLayoutResult>()
+        link.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        compose.mainClock.autoAdvance = false
+        try {
+            link.performTouchInput { click(layouts.single().getBoundingBox(1).center) }
+            compose.mainClock.advanceTimeBy(64)
+            assertBackdropSources(false)
+            compose.onNodeWithTag("liquid-dialog").assertExists()
+        } finally { compose.mainClock.autoAdvance = true }
+        awaitPage("指南")
+        compose.onNodeWithTag("liquid-dialog").assertDoesNotExist()
+        compose.onNodeWithContentDescription("关闭网页").performClick()
+        assertBackdropSources(true)
+        compose.onNodeWithText("打开脚注").performClick()
+        compose.onNodeWithText("脚注 1").assertIsDisplayed()
+    }
+
+    private fun showReaderInNavigation(settings: () -> DisplaySettings) {
+        compose.setContent { KudoTheme(settings()) {
+            val nav = rememberNavController()
+            ReaderSafeBackdropHosts(nav) {
+                NavHost(nav, "native", enterTransition = { fadeIn(tween(200)) },
+                    exitTransition = { fadeOut(tween(200)) }) {
+                    composable("native") {
+                        val controller = checkNotNull(LocalArticleFootnotes.current)
+                        val locals = currentCompositionLocalContext
+                        val owner = remember { Any() }
+                        Column {
+                            TextButton(onClick = { nav.openWebPage(start) }) { Text("打开网页") }
+                            TextButton(onClick = {
+                                controller.show(owner, ArticleFootnote("fn1", "1", """<p><a href="$start">脚注里的网页</a></p>"""),
+                                    {}, { nav.openWebPage(it) }, null, locals)
+                            }) { Text("打开脚注") }
+                        }
+                    }
+                    composable(IN_APP_WEB_ROUTE, arguments = listOf(navArgument("url") { type = NavType.StringType })) { entry ->
+                        WebScreen(entry.arguments!!.getString("url")!!, { nav.popBackStack() }, {}, ::create)
+                    }
+                }
+            }
+        } }
+    }
+
+    private fun assertBackdropSources(present: Boolean) {
+        listOf("quick-scroll-backdrop-source", "article-footnote-backdrop-source").forEach { tag ->
+            val node = compose.onNodeWithTag(tag, useUnmergedTree = true)
+            if (present) node.assertExists() else node.assertDoesNotExist()
+        }
     }
 
     @Test fun refreshingShowsLoadingAgainUntilContentAppears() {
