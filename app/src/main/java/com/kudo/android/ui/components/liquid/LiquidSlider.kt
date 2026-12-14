@@ -14,8 +14,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,10 +88,20 @@ internal fun LiquidSlider(
     ) {
         val trackWidth = constraints.maxWidth
         val pressedScale = 1.5f
+        val density = LocalDensity.current
         // Keep about half of a narrow track available for travel, even while pressed.
         val thumbWidth = minOf(40.dp, maxWidth / (2f * pressedScale))
-        val pressedHalf = with(LocalDensity.current) { thumbWidth.roundToPx() * pressedScale / 2f }
+        val thumbWidthPx = with(density) { thumbWidth.roundToPx() }
+        val pressedHalf = thumbWidthPx * pressedScale / 2f
         val effectiveTrack = (trackWidth - 2f * pressedHalf).coerceAtLeast(1f)
+        // At rest the thumb is narrower than the pressed envelope, so its centre at
+        // either range end sits railInset inside the track. Draw the grey rail over
+        // that inset range so both ends are covered by the resting thumb.
+        val railInset = with(density) { (pressedHalf - thumbWidthPx / 2f).coerceAtLeast(0f).toDp() }
+        // Yellow fill spans the thumb centre's travel instead: from pressedHalf to
+        // trackWidth - pressedHalf, so at 0/1 the fill ends sit exactly under the
+        // thumb centre rather than on its outer edge.
+        val fillInset = with(density) { pressedHalf.toDp() }
         val latestEffectiveTrack by rememberUpdatedState(effectiveTrack)
         val latestPressedHalf by rememberUpdatedState(pressedHalf)
 
@@ -132,7 +144,11 @@ internal fun LiquidSlider(
                     if (revision != handledRevision) {
                         handledRevision = revision
                         dampedDragAnimation.animatePressedValue(target)
-                    } else if (dampedDragAnimation.targetValue != target) dampedDragAnimation.updateValue(target)
+                    } else if (dampedDragAnimation.targetValue != target) {
+                        // External selection (track click, text input, accessibility action)
+                        // settles with the same spring instead of snapping across the track.
+                        dampedDragAnimation.animatePressedValue(target)
+                    }
                 }
         }
 
@@ -143,33 +159,47 @@ internal fun LiquidSlider(
                     val delta = span * fraction
                     val targetValue = (if (isLtr) valueRange.start + delta
                         else valueRange.endInclusive - delta).coerceIn(valueRange)
-                    settleRevision++
-                    dampedDragAnimation.animateToValue(normalize(targetValue))
                     latestChange(targetValue)
                 }
             }
             .layerBackdrop(trackBackdrop), contentAlignment = Alignment.CenterStart) {
             Box(
                 Modifier
-                    .clip(Capsule())
-                    .background(trackColor)
-                    .height(6f.dp)
                     .fillMaxWidth()
-            )
+                    .padding(horizontal = railInset)
+                    .height(6f.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    Modifier
+                        .clip(Capsule())
+                        .background(trackColor)
+                        .fillMaxSize()
+                )
+            }
 
             Box(
                 Modifier
-                    .clip(Capsule())
-                    .background(accentColor)
-                    .height(6f.dp)
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        val width = (pressedHalf + effectiveTrack * dampedDragAnimation.progress).fastRoundToInt()
-                        layout(width, placeable.height) {
-                            placeable.place(0, 0)
+                    .fillMaxWidth()
+                    .padding(horizontal = fillInset)
+                    .height(6f.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    Modifier
+                        .testTag("liquid-slider-fill")
+                        .clip(Capsule())
+                        .background(accentColor)
+                        .height(6f.dp)
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val width = (constraints.maxWidth * dampedDragAnimation.progress).fastRoundToInt()
+                            layout(width, placeable.height) {
+                                placeable.place(0, 0)
+                            }
                         }
-                    }
-            )
+                )
+            }
         }
 
         Box(

@@ -63,7 +63,7 @@ PostReplyRecipientUiTest 新增已加载父楼层重复点击零请求、父帖�
 
 滑块复用 Backdrop 官方 catalog 的 `LiquidSlider`，轨道强调色采用 `LogoYellow`。楼层输入按最高楼层的位数测量宽度，保留总楼层与48dp确认按钮，滑块通过 weight 占满剩余空间；不再给数字区域固定140dp最大布局宽度。轨道整行48dp可点击，拖动保留官方液态镜片。单楼层话题使用有限动画范围，定位期间禁用触摸和语义调整。内联表单不参与模态窗口的语义和焦点屏蔽，否则会阻断输入与错误提示；正文曝光仍在编辑期间暂停。
 
-镜片和填充条使用0..1连续位置，拖动立即更新，不等待父层取整后的楼层号回传。父层整数只用于文本和目标，拖动时不覆盖本地连续值；松手或轨道点击通过交互修订号对齐实际所选楼层，手动输入直接同步。动画对象不依赖轨道宽度，最新宽度只参与位移换算；新范围创建新动画实例时，手势协程也绑定该实例，避免保留旧闭包。
+镜片和填充条使用0..1连续位置，拖动立即更新，不等待父层取整后的楼层号回传。父层整数只用于文本和目标，拖动时不覆盖本地连续值；松手通过交互修订号对齐实际所选楼层。动画对象不依赖轨道宽度，最新宽度只参与位移换算；新范围创建新动画实例时，手势协程也绑定该实例，避免保留旧闭包。
 
 ## Inline control verification
 
@@ -78,3 +78,9 @@ PostReplyRecipientUiTest 新增已加载父楼层重复点击零请求、父帖�
 连续拖动先复现约40px移动但轨道边缘330→330px（artifacts/floor-motion-repro-device-v2.txt）。FloorSelectorMotionUiTest三项真机通过（artifacts/floor-motion-fixed-device-v2.txt）：同一整楼内也更新实际绘制、2/3/5/100000楼在4/8/16ms输入期间双向逐帧跟随、轨道点击和输入同步及单楼层有限值。
 
 （PR #14）滑块的点按、拖动和绘制共用中心行程。静止镜片最宽 40dp，按下放大至 1.5 倍时最多使用约一半的轨道宽度。中心行程从按下镜片的半宽开始，到距尾端同样的半宽结束。固定给两端各留 30dp 能保证宽轨道的端点完整，但会耗尽 50dp 窄轨道的行程。根据轨道缩窄镜片后仍可点选中间值，快速拖动的横向拉伸也受离近端的可用空间约束。楼层导航与网络管理页共用这套尺寸和手势。测试覆盖普通轨道的端点与逐帧拖动，以及 50dp 轨道的首、中、尾点击和从末端拖回中间。RTL 设备和触摸用例待实机验证。
+
+2026-12-14：修正 review #14-2 遗留的两端外露。黄色填充由 `pressedHalf + effectiveTrack * progress` 从 x=0 起画，而静止镜片半宽 20dp、按下半宽 30dp，差值 10dp 在最小位置露成拇指左侧的黄线、在最大位置露成拇指右侧的灰轨。灰轨与黄色填充改为共用轨道绘制区间：`railInset = pressedHalf − 静止镜片半宽`（40dp 镜片下两端各内缩 10dp，窄轨道按缩窄后的镜片等比例缩小），灰轨与黄线都画在 `[railInset, width − railInset]` 内，黄线宽 `railWidth · progress`。最小位置黄线宽 0；最大位置黄线铺满轨道且轨道末端正好是静止镜片的外缘；任意位置黄线右缘与镜片中心差 `thumbWidth · (progress − 0.5)`，始终落在镜片覆盖范围内，接缝不外露。手势、点按映射、镜片行程与按下放大限幅均不变，楼层导航与网络管理页三处滑块同时生效。`FloorSelectorMotionUiTest` 新增最小位置无黄色像素、最大位置镜片右侧无轨道像素的断言；本机无 SDK 未执行 androidTest，真机验证待补。
+
+2026-12-14：轨道点击（含首尾端点）此前会瞬移到目标楼层：点击回调先调用 `animateToValue` 再推进交互修订号并回写父层，父层重组尚未发生时 `snapshotFlow` 先读到旧值、以新修订号重启动画，随后父层新值到达又被 `updateValue` 直接 snap，结果动画被两次覆盖。现改为点击回调只回写目标值，父层重组后的外部值变化统一改为 `animatePressedValue` 弹性收拢（不再 `updateValue` 瞬移），并去掉点击回调里的修订号推进与直接 `animateToValue`，消除旧值抢先触发；手动输入与无障碍 `setProgress` 走同一路径。`FloorSelectorMotionUiTest` 新增 `endpointTapGlidesToTheSelectedFloorInsteadOfSnapping`，在暂停时钟下逐帧采样点击末端后的镜片位置，断言经过中间位置而非直接跳到端点；本机无 SDK 未执行 androidTest，真机验证待补。
+
+2026-12-14：黄色填充此前画在 `railInset = pressedHalf − 静止镜片半宽` 的区间，首尾对齐的是静止镜片外缘（中心 ±20dp），不是镜片中心；标准滑块语义要求 progress 0/1 时填充首尾落在镜片中心。现将黄线与灰轨拆成两个绘制层：灰轨仍用 `railInset` 区间覆盖两端，黄线改用 `fillInset = pressedHalf`，宽度 `constraints.maxWidth × progress`；容器从 `railInset` 收窄到 `pressedHalf` 后 `maxWidth` 自动等于 `effectiveTrack`，无需另算。progress=0 时黄线宽 0、起点即镜片中心；progress=1 时终点 `pressedHalf + effectiveTrack = trackWidth − pressedHalf` 正好是镜片中心。镜片外缘仍等于 `railInset`，端点处静止镜片继续盖住灰轨两端，不重新引入灰轨外露。手势映射、镜片行程、按下放大与 RTL 均未变。静止镜片遮住其下的黄色填充，`FloorSelectorMotionUiTest` 用填充层的布局边界判断终点与镜片中心是否对齐，并在黑色背景的整张截图上检查镜片外侧的漏色。触摸和像素用例待实机验证。
