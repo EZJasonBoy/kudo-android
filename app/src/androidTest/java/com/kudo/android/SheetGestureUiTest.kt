@@ -2,17 +2,25 @@ package com.kudo.android
 
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kudo.android.data.*
 import com.kudo.android.ui.account.SettingsScreen
 import com.kudo.android.ui.components.CommunityButton
 import com.kudo.android.ui.components.CommunitySheet
+import com.kudo.android.ui.components.LocalSheetExpandGrowth
 import com.kudo.android.ui.theme.KudoTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -55,6 +63,271 @@ class SheetGestureUiTest {
         compose.onNodeWithText("条目 0").assertIsNotDisplayed().performScrollTo()
         compose.onNode(hasScrollAction()).performTouchInput { swipe(center, center + Offset(0f, 600f), 600) }
         sheet.assertDoesNotExist()
+    }
+
+    @Test fun expandableSheetHandsOffListScrollWithinSameGesture() {
+        val visibility = MutableTransitionState(true)
+        var listState: LazyListState? = null
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = 64.dp, animateContentHeight = true) {
+                val state = rememberLazyListState()
+                listState = state
+                LazyColumn(state = state, modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).testTag("expand-list")) {
+                    items(80) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        val initialTop = sheet.fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithTag("expand-list").performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, -80f)); advanceEventTime(16) }
+            // 到顶后继续上滑：列表必须在同一手势内接续滚动，面板不再位移
+            repeat(4) { moveBy(Offset(0f, -80f)); advanceEventTime(16) }
+            up()
+        }
+        compose.waitForIdle()
+        val state = listState!!
+        assertTrue(state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0)
+        assertTrue(sheet.fetchSemanticsNode().boundsInRoot.top < initialTop - 10f)
+    }
+
+    @Test fun expandableSheetStopsMovingAtTopWhileListKeepsScrolling() {
+        val visibility = MutableTransitionState(true)
+        var listState: LazyListState? = null
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = 64.dp, animateContentHeight = true) {
+                val state = rememberLazyListState()
+                listState = state
+                LazyColumn(state = state, modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).testTag("expand-list")) {
+                    items(80) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        val state = listState!!
+        // 第一段手势上滑到顶；抬手后 fullyExpanded 直接 return，面板停在顶部不再有后台补间。
+        compose.onNodeWithTag("expand-list").performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, -80f)); advanceEventTime(16) }
+            up()
+        }
+        compose.waitForIdle()
+        val topAtReach = sheet.fetchSemanticsNode().boundsInRoot.top
+        val scrollAtReach = state.firstVisibleItemIndex * 1000 + state.firstVisibleItemScrollOffset
+        // 第二段手势继续上滑：面板 top 必须保持不动，列表偏移必须继续增长。
+        // 这验证了展开行程与关闭行程共用同一个 layout-phase 位移后，到顶交接不再有空档帧。
+        compose.onNodeWithTag("expand-list").performTouchInput {
+            down(center)
+            repeat(6) { moveBy(Offset(0f, -80f)); advanceEventTime(16) }
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(topAtReach, sheet.fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertTrue(state.firstVisibleItemIndex * 1000 + state.firstVisibleItemScrollOffset > scrollAtReach)
+    }
+
+    @Test fun expandableSheetDefersGeometryPinningUntilFirstGesture() {
+        val visibility = MutableTransitionState(true)
+        var growth = 0.dp
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = 64.dp, animateContentHeight = true) {
+                growth = LocalSheetExpandGrowth.current
+                val state = rememberLazyListState()
+                LazyColumn(state = state, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).testTag("expand-list")) {
+                    items(80) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        // 用户还没起手不能定型：入场动画结束后才加载完的回复，折叠高度要能继续跟随内容。
+        // 此前 pin 在 isIdle 的静止帧就置位，占位内容的高度会被锁死，顺带关掉 animateContentSize。
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(0.dp, growth) }
+        val idleTop = sheet.fetchSemanticsNode().boundsInRoot.top
+        // 首次手势当帧定型，此后整段手势不再改布局。
+        compose.onNodeWithTag("expand-list").performTouchInput {
+            down(center)
+            repeat(4) { moveBy(Offset(0f, -60f)); advanceEventTime(16) }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue("geometry should pin on the first gesture, growth=$growth", growth > 0.dp) }
+        compose.onNodeWithTag("expand-list").performTouchInput { up() }
+        compose.waitForIdle()
+        // 定型只改布局尺寸、不改变折叠视觉位置；上滑已经把行程撑开。
+        assertTrue(sheet.fetchSemanticsNode().boundsInRoot.top < idleTop - 10f)
+    }
+
+    @Test fun expandableSheetCollapsedHeightFollowsRepliesLoadedAfterEnter() {
+        val visibility = MutableTransitionState(true)
+        var count by mutableStateOf(2)
+        var growth = 0.dp
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = 64.dp, animateContentHeight = true) {
+                growth = LocalSheetExpandGrowth.current
+                Column(Modifier.fillMaxWidth()) {
+                    repeat(count) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        compose.waitForIdle()
+        val topBefore = sheet.fetchSemanticsNode().boundsInRoot.top
+        // 回复在入场动画结束后才加载完：折叠高度必须继续跟着内容长，而不是停在占位高度。
+        compose.runOnIdle { count = 12 }
+        compose.waitForIdle()
+        val topAfter = sheet.fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle { assertEquals(0.dp, growth) }
+        assertTrue("collapsed sheet must grow with late content: $topBefore -> $topAfter", topAfter < topBefore - 8f)
+    }
+
+    @Test fun expandableSheetHandleRetractsTravelBeforeDraggingDown() {
+        val visibility = MutableTransitionState(true)
+        var densityValue = 1f
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            densityValue = LocalDensity.current.density
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = 64.dp, animateContentHeight = true) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                    items(80) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        val handle = compose.onNodeWithTag("sheet-drag-handle")
+        compose.waitForIdle()
+        val collapsedTop = sheet.fetchSemanticsNode().boundsInRoot.top
+        // 从把手上拖 24dp（不到 40dp 阈值），再往下拖 8dp 后松手：
+        // 下拉必须先退回展开行程，整块面板回到折叠位置，不能停在半开高度。
+        // 注入坐标是像素，按 density 换算成 dp。
+        handle.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -24f * densityValue)); advanceEventTime(200)
+            moveBy(Offset(0f, 8f * densityValue)); advanceEventTime(200)
+        }
+        handle.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(collapsedTop, sheet.fetchSemanticsNode().boundsInRoot.top, 2f)
+    }
+
+    @Test fun expandableSheetReturnsToCollapsedWhenReleasedDuringAListDragBack() {
+        val visibility = MutableTransitionState(true)
+        var density = 1f
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            density = LocalDensity.current.density
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = 64.dp) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 96.dp).testTag("expand-list")) {
+                    items(80) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        val list = compose.onNodeWithTag("expand-list")
+        val collapsedTop = sheet.fetchSemanticsNode().boundsInRoot.top
+        list.performTouchInput {
+            down(center)
+            repeat(6) { moveBy(Offset(0f, -16f * density), delayMillis = 16) }
+            advanceEventTime(160)
+            repeat(4) { moveBy(Offset(0f, 4f * density), delayMillis = 16) }
+        }
+        try {
+            assertTrue(collapsedTop - sheet.fetchSemanticsNode().boundsInRoot.top > 40f * density)
+        } finally {
+            list.performTouchInput { up() }
+        }
+        compose.waitForIdle()
+        assertEquals(collapsedTop, sheet.fetchSemanticsNode().boundsInRoot.top, 2f)
+    }
+
+    @Test fun expandableSheetCollapsedHeightFollowsRepliesAfterAbortedDrag() {
+        val visibility = MutableTransitionState(true)
+        var count by mutableStateOf(2)
+        var density = 1f
+        var growth = 0.dp
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            density = LocalDensity.current.density
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = 64.dp, animateContentHeight = true) {
+                growth = LocalSheetExpandGrowth.current
+                repeat(count) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        val handle = compose.onNodeWithTag("sheet-drag-handle")
+        val collapsedTop = sheet.fetchSemanticsNode().boundsInRoot.top
+        handle.performTouchInput { down(center); moveBy(Offset(0f, -24f * density)) }
+        try {
+            compose.runOnIdle { assertTrue(growth > 0.dp) }
+        } finally {
+            handle.performTouchInput { up() }
+        }
+        compose.waitForIdle()
+        assertEquals(collapsedTop, sheet.fetchSemanticsNode().boundsInRoot.top, 2f)
+        compose.runOnIdle { count = 12 }
+        assertTrue(sheet.fetchSemanticsNode().boundsInRoot.top < collapsedTop - 8f)
+    }
+
+    @Test fun expandableSheetConsumesUpdatedTopInsetBeforeHandingOffToTheList() {
+        val visibility = MutableTransitionState(true)
+        var inset by mutableStateOf(Dp.Unspecified)
+        var listState: LazyListState? = null
+        var densityValue = 1f
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            densityValue = LocalDensity.current.density
+            CommunitySheet(visibility, "长回复", { visibility.targetState = false },
+                expandable = true, expandedTopInset = inset, animateContentHeight = true) {
+                val state = rememberLazyListState()
+                listState = state
+                LazyColumn(state = state, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).testTag("expand-list")) {
+                    items(80) { Text("回复 $it", Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        } }
+        val sheet = compose.onNodeWithTag("liquid-action-sheet")
+        val list = compose.onNodeWithTag("expand-list")
+        // 组合时 inset 还是 Dp.Unspecified，顶栏测量后才更新；嵌套滚动连接在首次组合时已创建。
+        compose.waitForIdle()
+        compose.runOnIdle { inset = 64.dp }
+        compose.waitForIdle()
+        fun scroll() = listState!!.let { it.firstVisibleItemIndex * 1_000_000f + it.firstVisibleItemScrollOffset }
+        val samples = mutableListOf<Pair<Float, Float>>()
+        var previous = Float.MAX_VALUE
+        var flat = 0
+        var steps = 0
+        list.performTouchInput { down(center) }
+        // 先走 20dp 吃掉触摸容差（注入坐标是像素，按 density 换算），再逐步 8dp 慢拖，
+        // 直到面板连续两步不再上移（= 行程到顶），记录每一步的面板位置与列表偏移。
+        // 8dp 步长让「旧 inset 多吃的 64dp」对应 8 步，与判定阈值 2 步有足够距离。
+        list.performTouchInput { moveBy(Offset(0f, -20f * densityValue)); advanceEventTime(16) }
+        compose.waitForIdle()
+        while (steps < 80 && flat < 2) {
+            list.performTouchInput { moveBy(Offset(0f, -8f * densityValue)); advanceEventTime(16) }
+            compose.waitForIdle()
+            val top = sheet.fetchSemanticsNode().boundsInRoot.top
+            samples += top to scroll()
+            flat = if (top >= previous - .5f) flat + 1 else 0
+            previous = top
+            steps++
+        }
+        list.performTouchInput { up() }
+        assertEquals("panel should reach the top within the drag", 2, flat)
+        val stopIndex = samples.size - 2
+        val listStart = samples.indexOfFirst { it.second > 0f }
+        // 面板到顶后必须当帧把余量交给列表。按旧 inset（组合时的 0）消费会再多吃掉约一个顶栏高度，
+        // 表现为面板看着已经到顶、列表却要再滑一段才开始动。
+        assertTrue(
+            "list must take over right after the panel stops, stop=$stopIndex listStart=$listStart",
+            listStart >= 0 && listStart - stopIndex <= 2
+        )
+        assertTrue(
+            "panel must stop below the top bar, top=${samples[stopIndex].first} inset=${64f * densityValue}",
+            samples[stopIndex].first >= 64f * densityValue - 6f
+        )
     }
 
     @Test fun shortWindowKeepsCancelReachableAndBusySheetCannotBeDismissed() {
