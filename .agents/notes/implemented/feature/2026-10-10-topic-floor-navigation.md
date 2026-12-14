@@ -75,4 +75,6 @@ PostReplyRecipientUiTest 新增已加载父楼层重复点击零请求、父帖�
 
 关闭动作的两项旧版复现失败（artifacts/floor-motion-repro-device-v2.txt），修复后FloorSelectorActionsUiTest两项真机通过（artifacts/floor-actions-device.txt）：未修改直接关闭零跳转、修改再改回恢复关闭零跳转。与系统返回共用关闭路径，保留键盘收起。
 
-连续拖动先复现约40px移动但轨道边缘330→330px（artifacts/floor-motion-repro-device-v2.txt）。FloorSelectorMotionUiTest三项真机通过（artifacts/floor-motion-fixed-device-v2.txt）：同一整楼内也更新实际绘制、2/3/5/100000楼在4/8/16ms输入期间双向逐帧跟随、轨道点击和输入同步及单楼层有限值。两端语义边界会裁切镜片，逐帧光学中心检查位于轨道内部；端点另验证选中值与有限坐标。
+连续拖动先复现约40px移动但轨道边缘330→330px（artifacts/floor-motion-repro-device-v2.txt）。FloorSelectorMotionUiTest三项真机通过（artifacts/floor-motion-fixed-device-v2.txt）：同一整楼内也更新实际绘制、2/3/5/100000楼在4/8/16ms输入期间双向逐帧跟随、轨道点击和输入同步及单楼层有限值。
+
+（PR #14）滑块的点按、拖动和绘制共用中心行程。静止镜片最宽 40dp，按下放大至 1.5 倍时最多使用约一半的轨道宽度。中心行程从按下镜片的半宽开始，到距尾端同样的半宽结束。固定给两端各留 30dp 能保证宽轨道的端点完整，但会耗尽 50dp 窄轨道的行程。根据轨道缩窄镜片后仍可点选中间值，快速拖动的横向拉伸也受离近端的可用空间约束。楼层导航与网络管理页共用这套尺寸和手势。测试覆盖普通轨道的端点与逐帧拖动，以及 50dp 轨道的首、中、尾点击和从末端拖回中间。RTL 设备和触摸用例待实机验证。

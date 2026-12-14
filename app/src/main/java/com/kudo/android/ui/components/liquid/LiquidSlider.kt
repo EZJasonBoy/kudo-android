@@ -3,7 +3,8 @@
  * Source revision: 896a94a3ade1cc1a940b92365f942a34971fecda (Android 1.0.6).
  * https://github.com/Kyant0/AndroidLiquidGlass
  * Changes: package/internal visibility, theme accent, enabled state,
- * full-height tap target, current callbacks and single-value range handling.
+ * full-height tap target, current callbacks and single-value range handling,
+ * endpoint thumb kept fully inside the track.
  * Full license: app/src/main/assets/licenses/backdrop-demo-LICENSE.txt
  */
 package com.kudo.android.ui.components.liquid
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
@@ -83,7 +85,13 @@ internal fun LiquidSlider(
         contentAlignment = Alignment.CenterStart
     ) {
         val trackWidth = constraints.maxWidth
-        val latestTrackWidth by rememberUpdatedState(trackWidth.coerceAtLeast(1))
+        val pressedScale = 1.5f
+        // Keep about half of a narrow track available for travel, even while pressed.
+        val thumbWidth = minOf(40.dp, maxWidth / (2f * pressedScale))
+        val pressedHalf = with(LocalDensity.current) { thumbWidth.roundToPx() * pressedScale / 2f }
+        val effectiveTrack = (trackWidth - 2f * pressedHalf).coerceAtLeast(1f)
+        val latestEffectiveTrack by rememberUpdatedState(effectiveTrack)
+        val latestPressedHalf by rememberUpdatedState(pressedHalf)
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
@@ -99,7 +107,7 @@ internal fun LiquidSlider(
                 valueRange = 0f..1f,
                 visibilityThreshold = .0001f,
                 initialScale = 1f,
-                pressedScale = 1.5f,
+                pressedScale = pressedScale,
                 onDragStarted = { didDrag = false; dragging = true; dragValue = this.value },
                 onDragStopped = {
                     if (didDrag) settleRevision++
@@ -108,7 +116,7 @@ internal fun LiquidSlider(
                 onDrag = { _, dragAmount ->
                     if (!canInteract || dragAmount.x == 0f) return@DampedDragAnimation
                     didDrag = true
-                    val delta = dragAmount.x / latestTrackWidth
+                    val delta = dragAmount.x / latestEffectiveTrack
                     dragValue = (dragValue + if (isLtr) delta else -delta).coerceIn(0f, 1f)
                     updateValue(dragValue)
                     latestChange(valueRange.start + dragValue * span)
@@ -131,7 +139,8 @@ internal fun LiquidSlider(
         Box(Modifier.fillMaxWidth().height(48.dp)
             .pointerInput(dampedDragAnimation, enabled) {
                 if (canInteract) detectTapGestures { position ->
-                    val delta = (valueRange.endInclusive - valueRange.start) * (position.x / trackWidth)
+                    val fraction = ((position.x - latestPressedHalf) / latestEffectiveTrack).coerceIn(0f, 1f)
+                    val delta = span * fraction
                     val targetValue = (if (isLtr) valueRange.start + delta
                         else valueRange.endInclusive - delta).coerceIn(valueRange)
                     settleRevision++
@@ -155,7 +164,7 @@ internal fun LiquidSlider(
                     .height(6f.dp)
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
-                        val width = (constraints.maxWidth * dampedDragAnimation.progress).fastRoundToInt()
+                        val width = (pressedHalf + effectiveTrack * dampedDragAnimation.progress).fastRoundToInt()
                         layout(width, placeable.height) {
                             placeable.place(0, 0)
                         }
@@ -167,8 +176,8 @@ internal fun LiquidSlider(
             Modifier
                 .graphicsLayer {
                     translationX =
-                        (-size.width / 2f + trackWidth * dampedDragAnimation.progress)
-                            .fastCoerceIn(-size.width / 4f, trackWidth - size.width * 3f / 4f) * if (isLtr) 1f else -1f
+                        (pressedHalf - size.width / 2f + effectiveTrack * dampedDragAnimation.progress) *
+                            (if (isLtr) 1f else -1f)
                 }
                 .then(if (enabled) dampedDragAnimation.modifier else Modifier)
                 .drawBackdrop(
@@ -215,18 +224,20 @@ internal fun LiquidSlider(
                         )
                     },
                     layerBlock = {
-                        scaleX = dampedDragAnimation.scaleX
-                        scaleY = dampedDragAnimation.scaleY
                         val velocity = dampedDragAnimation.velocity / 10f
-                        scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                        scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                        val stretch = 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                        val progress = dampedDragAnimation.progress
+                        val edgeDistance = pressedHalf + effectiveTrack * minOf(progress, 1f - progress)
+                        scaleX = dampedDragAnimation.scaleX / stretch
+                        if (size.width > 0f) scaleX = minOf(scaleX, edgeDistance * 2f / size.width)
+                        scaleY = dampedDragAnimation.scaleY * (1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f))
                     },
                     onDrawSurface = {
                         val progress = dampedDragAnimation.pressProgress
                         drawRect(Color.White.copy(alpha = 1f - progress))
                     }
                 )
-                .size(40f.dp, 24f.dp)
+                .size(thumbWidth, 24.dp)
                 .testTag("liquid-slider-thumb")
         )
     }

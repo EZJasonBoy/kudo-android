@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kudo.android.data.*
+import com.kudo.android.ui.components.liquid.LiquidSlider
 import com.kudo.android.ui.theme.KudoTheme
 import com.kudo.android.ui.topic.*
 import org.junit.Assert.*
@@ -44,12 +45,14 @@ class FloorSelectorMotionUiTest {
             val bounds = slider.fetchSemanticsNode().boundsInRoot
             val resting = thumb.fetchSemanticsNode().boundsInRoot
             val startX = resting.center.x - bounds.left
+            val pressedHalf = resting.width * .75f
+            val usable = bounds.width - 2f * pressedHalf
             compose.mainClock.autoAdvance = false
             try {
                 slider.performTouchInput { down(Offset(startX, centerY)) }
                 for (direction in listOf(1, -1)) for (step in 1..12) {
                     val progress = .8f * if (direction == 1) step / 12f else 1f - step / 12f
-                    val pointerX = startX + bounds.width * progress
+                    val pointerX = startX + usable * progress
                     slider.performTouchInput {
                         val previous = requireNotNull(currentPosition()).x
                         val samples = (16L / period).toInt()
@@ -58,10 +61,10 @@ class FloorSelectorMotionUiTest {
                         }
                     }
                     frame()
-                    val expected = (bounds.left + bounds.width * progress)
-                        .coerceIn(bounds.left + resting.width / 4f, bounds.right - resting.width / 4f)
-                    // At the ends the semantic bounds are clipped by the bar; compare the optical
-                    // centre only in the interior, while the other test covers endpoint finiteness.
+                    val expected = bounds.left + pressedHalf + usable * progress
+                    // The thumb centre follows the pointer pixel-for-pixel across the effective
+                    // travel (track minus the pressed thumb's full width); compare interior only,
+                    // while the endpoint test below covers the first and last pixels.
                     if (progress > .1f && progress < .9f) assertEquals(
                         "$count 楼 / ${period}ms / 方向 $direction / 帧 $step 必须持续跟手",
                         expected, thumb.fetchSemanticsNode().boundsInRoot.center.x, bounds.width * .025f)
@@ -81,16 +84,64 @@ class FloorSelectorMotionUiTest {
         } }
         val slider = compose.onNodeWithTag("floor-slider", useUnmergedTree = true)
         val thumb = compose.onNodeWithTag("liquid-slider-thumb", useUnmergedTree = true)
-        slider.performTouchInput { click(Offset(width * .61f, centerY)) }
-        compose.runOnIdle { assertEquals("3", raw) }
         val bounds = slider.fetchSemanticsNode().boundsInRoot
+        val pressedHalf = thumb.fetchSemanticsNode().boundsInRoot.width * .75f
+        val usable = bounds.width - 2f * pressedHalf
+        // Tap where floor 3 sits on the effective travel (50% of range 1..5).
+        slider.performTouchInput { click(Offset(pressedHalf + usable * .5f, centerY)) }
+        compose.runOnIdle { assertEquals("3", raw) }
         assertEquals(bounds.center.x, thumb.fetchSemanticsNode().boundsInRoot.center.x, 2f)
         compose.onNodeWithTag("floor-input", useUnmergedTree = true).performTextReplacement("4")
-        assertEquals(bounds.left + bounds.width * .75f, thumb.fetchSemanticsNode().boundsInRoot.center.x, 2f)
+        assertEquals(bounds.left + pressedHalf + usable * .75f, thumb.fetchSemanticsNode().boundsInRoot.center.x, 2f)
         compose.runOnIdle { highest = 1; raw = "1" }
         slider.performTouchInput { swipeLeft() }
         compose.runOnIdle { assertEquals("1", raw) }
         assertTrue(thumb.fetchSemanticsNode().boundsInRoot.center.x.isFinite())
+    }
+
+    @Test fun endpointTapsAndEndpointDragsStayWithinThePressedThumbTravel() {
+        var highest by mutableIntStateOf(5)
+        var raw by mutableStateOf("3")
+        compose.setContent { KudoTheme(DisplaySettings()) {
+            FloorNavigationBar(raw, { raw = it }, highest, false, null, {}, rememberLayerBackdrop(), GlassMode.TRANSLUCENT)
+        } }
+        val slider = compose.onNodeWithTag("floor-slider", useUnmergedTree = true)
+        val thumb = compose.onNodeWithTag("liquid-slider-thumb", useUnmergedTree = true)
+        val bounds = slider.fetchSemanticsNode().boundsInRoot
+        val pressedHalf = thumb.fetchSemanticsNode().boundsInRoot.width * .75f
+        val usable = bounds.width - 2f * pressedHalf
+
+        // Taps in the first/last pixel still address the exact endpoint, and the rendered
+        // centre lands exactly one pressed half-width inside the track.
+        slider.performTouchInput { click(Offset(1f, centerY)) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("1", raw) }
+        assertEquals(bounds.left + pressedHalf, thumb.fetchSemanticsNode().boundsInRoot.center.x, 2f)
+        slider.performTouchInput { click(Offset(width - 1f, centerY)) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("5", raw) }
+        assertEquals(bounds.right - pressedHalf, thumb.fetchSemanticsNode().boundsInRoot.center.x, 2f)
+
+        // A short drag starting on the thumb at either endpoint must move the thumb by
+        // the same pixel amount as the finger, without a frozen segment near the edge.
+        for (endpoint in listOf("1", "5")) {
+            compose.runOnIdle { raw = endpoint }
+            compose.waitForIdle()
+            val before = thumb.fetchSemanticsNode().boundsInRoot.center.x
+            // Half of the effective travel guarantees a floor change without hitting
+            // the opposite clamp, while still starting from an endpoint.
+            val step = if (endpoint == "1") usable * .5f else -usable * .5f
+            slider.performTouchInput {
+                down(Offset(before - bounds.left, centerY))
+                moveBy(Offset(step, 0f), delayMillis = 8)
+            }
+            compose.waitForIdle()
+            assertEquals("端点拖动必须跟手",
+                before + step, thumb.fetchSemanticsNode().boundsInRoot.center.x, 3f)
+            compose.runOnIdle { assertNotEquals("端点拖动必须改变楼层", endpoint, raw) }
+            slider.performTouchInput { up() }
+            compose.waitForIdle()
+        }
     }
     @Test fun aSmallMoveWithinOneFloorStillMovesTheRenderedSlider() {
         var raw by mutableStateOf("3")
@@ -103,8 +154,10 @@ class FloorSelectorMotionUiTest {
             }
         } }
         val slider = compose.onNodeWithTag("floor-slider", useUnmergedTree = true)
+        val thumb = compose.onNodeWithTag("liquid-slider-thumb", useUnmergedTree = true)
         val bounds = slider.fetchSemanticsNode().boundsInRoot
-        val movement = bounds.width / 4f * .24f
+        val usable = bounds.width - thumb.fetchSemanticsNode().boundsInRoot.width * 1.5f
+        val movement = usable / 4f * .24f
         compose.mainClock.autoAdvance = false
         try {
             slider.performTouchInput { down(center) }
@@ -119,6 +172,46 @@ class FloorSelectorMotionUiTest {
         } finally {
             slider.performTouchInput { cancel() }
             compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun narrowSliderCanSelectAndDragThroughTheMiddleOfItsRange() {
+        var value by mutableFloatStateOf(50f)
+        compose.setContent {
+            val backdrop = rememberLayerBackdrop()
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.matchParentSize().background(Color.White).layerBackdrop(backdrop))
+                LiquidSlider(
+                    value = { value },
+                    onValueChange = { value = it },
+                    valueRange = 0f..100f,
+                    backdrop = backdrop,
+                    modifier = Modifier.width(50.dp).testTag("narrow-slider"),
+                )
+            }
+        }
+        val slider = compose.onNodeWithTag("narrow-slider")
+        val thumb = compose.onNodeWithTag("liquid-slider-thumb")
+        val track = slider.fetchSemanticsNode().boundsInRoot
+
+        slider.performTouchInput { click(Offset(1f, centerY)) }
+        compose.runOnIdle { assertEquals(0f, value, .01f) }
+        slider.performTouchInput { click(Offset(width / 2f, centerY)) }
+        compose.runOnIdle { assertEquals(50f, value, .01f) }
+        assertEquals(track.center.x, thumb.fetchSemanticsNode().boundsInRoot.center.x, 2f)
+        slider.performTouchInput { click(Offset(width - 1f, centerY)) }
+        compose.runOnIdle { assertEquals(100f, value, .01f) }
+
+        val start = thumb.fetchSemanticsNode().boundsInRoot.center.x - track.left
+        slider.performTouchInput {
+            down(Offset(start, centerY))
+            moveTo(Offset(width / 2f, centerY), delayMillis = 100)
+        }
+        try {
+            compose.runOnIdle { assertEquals(50f, value, 2f) }
+            assertEquals(track.center.x, thumb.fetchSemanticsNode().boundsInRoot.center.x, 2f)
+        } finally {
+            slider.performTouchInput { up() }
         }
     }
 

@@ -317,6 +317,9 @@ class ImageGalleryUiTest {
         val badgePixel = fullscreen[(source.right - 10).toInt(), (source.bottom - 10).toInt()]
         assertTrue("全屏只显示长图，来源黄色角标不能透出", badgePixel.red < 0.5f && badgePixel.green > 0.5f)
         compose.onNodeWithTag("gallery-page-0").performTouchInput { click() }
+        // 单击关闭需等双击判定窗口（约 300ms）结束才回调 onTap。
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithText("长图", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("article-image-article-0").assertHeightIsEqualTo(300.dp).assertWidthIsEqualTo(60.dp)
         assertNear(source, coloredBounds(palette[1]), 4f)
@@ -351,6 +354,8 @@ class ImageGalleryUiTest {
         third()
         capture("gallery-third-fullscreen.png")
         compose.onNodeWithTag("gallery-page-2").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithTag("image-viewer").assertDoesNotExist()
         val image = compose.onNodeWithTag("article-image-post-10-2").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val actions = compose.onNodeWithTag("topic-actions").fetchSemanticsNode().boundsInRoot
@@ -365,6 +370,8 @@ class ImageGalleryUiTest {
         compose.onNodeWithTag("image-pager").performTouchInput { swipeLeft(durationMillis = 500) }
         compose.onNodeWithText("2 / 2").assertIsDisplayed()
         compose.onNodeWithTag("gallery-page-1").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithTag("article-image-post-11-1").assertIsDisplayed()
     }
 
@@ -390,6 +397,8 @@ class ImageGalleryUiTest {
             assertNotNull(observedGallery!!.openingAnchor?.painter)
         }
         compose.onNodeWithTag("gallery-page-0").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithTag("image-viewer").assertDoesNotExist()
         compose.onNodeWithTag("article-image-thread-preview-12-0").assertIsDisplayed()
         compose.onNodeWithTag("thread-posts").performScrollToNode(hasTestTag("thread-like-3"))
@@ -440,7 +449,66 @@ class ImageGalleryUiTest {
         val reset = page.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "还原图片" }
         compose.runOnIdle { assertTrue(reset.action()) }
         page.performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithTag("image-viewer").assertDoesNotExist()
+    }
+
+    @Test fun doubleTapZoomsAtTheTouchPointAndRestoresWithoutClosing() {
+        compose.setContent { Detail() }
+        openFirst()
+        val page = compose.onNodeWithTag("gallery-page-0")
+        val viewport = page.fetchSemanticsNode().boundsInRoot
+        val pivot = Offset(viewport.width * .35f, viewport.height * .4f)
+        compose.mainClock.autoAdvance = false
+        try {
+            assertDoubleTapZoomsAtClampedPivot(page, pivot)
+            compose.onNodeWithTag("image-viewer").assertIsDisplayed()
+            compose.onNodeWithText("1 / 5").assertIsDisplayed()
+
+            // 再双击还原到默认比例，仍不关闭、不翻页。
+            page.performTouchInput { doubleClick(center) }
+            compose.mainClock.advanceTimeBy(300)
+            compose.runOnIdle {
+                val transform = observedGallery!!.session!!.transforms[0]
+                assertFalse("再次双击应还原", transform.zoomed)
+                assertEquals("还原到默认比例", transform.defaultScale, transform.scale, 0.01f)
+            }
+            compose.onNodeWithTag("image-viewer").assertIsDisplayed()
+
+            val edge = Offset(1f, viewport.height * .5f)
+            assertDoubleTapZoomsAtClampedPivot(page, edge)
+        } finally { compose.mainClock.autoAdvance = true }
+        // 单击关闭仍可用（需越过双击判定窗口）。
+        page.performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
+        compose.onNodeWithTag("image-viewer").assertDoesNotExist()
+    }
+
+    private fun assertDoubleTapZoomsAtClampedPivot(page: SemanticsNodeInteraction, pivot: Offset) {
+        val before = compose.runOnIdle { observedGallery!!.session!!.transforms[0].displayedBounds() }
+        val fraction = Offset((pivot.x - before.left) / before.width, (pivot.y - before.top) / before.height)
+        page.performTouchInput { doubleClick(pivot) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.runOnIdle {
+            val transform = observedGallery!!.session!!.transforms[0]
+            assertTrue("双击应放大", transform.zoomed)
+            assertEquals("默认比例双击到 2 倍", 2f, transform.scale, .01f)
+            val bounds = transform.displayedBounds()
+            assertEquals("横向图像坐标应映射到限幅后的触点",
+                expectedZoomedCoordinate(pivot.x, fraction.x, transform.viewport.width, bounds.width),
+                bounds.left + fraction.x * bounds.width, 2f)
+            assertEquals("纵向图像坐标应映射到限幅后的触点",
+                expectedZoomedCoordinate(pivot.y, fraction.y, transform.viewport.height, bounds.height),
+                bounds.top + fraction.y * bounds.height, 2f)
+        }
+    }
+
+    private fun expectedZoomedCoordinate(pivot: Float, fraction: Float, viewportSize: Float, imageSize: Float): Float {
+        val centered = (viewportSize - imageSize) / 2f + fraction * imageSize
+        val panLimit = ((imageSize - viewportSize) / 2f).coerceAtLeast(0f)
+        return centered + (pivot - centered).coerceIn(-panLimit, panLimit)
     }
 
     @Test fun shortPullAndCancelledPullRestoreTheImageWhileLongPullCloses() {
@@ -596,6 +664,8 @@ class ImageGalleryUiTest {
         compose.onNodeWithTag("article-image-article-0").performTouchInput { click() }
         compose.runOnIdle { show = false }
         compose.onNodeWithTag("gallery-page-0").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithTag("image-viewer").assertDoesNotExist()
         compose.onNodeWithText("原内容已更新").assertIsDisplayed()
     }
@@ -634,6 +704,8 @@ class ImageGalleryUiTest {
         repeat(4) { pager.performTouchInput { swipeLeft(durationMillis = 500) } }
         compose.onNodeWithText("5 / 5").assertIsDisplayed()
         compose.onNodeWithTag("gallery-page-4").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithTag("image-viewer").assertDoesNotExist()
         compose.onNodeWithTag("deferred-album-image").performTouchInput { click() }
         compose.waitUntil(5_000) { observedGallery?.session?.albumLoaded == true }
