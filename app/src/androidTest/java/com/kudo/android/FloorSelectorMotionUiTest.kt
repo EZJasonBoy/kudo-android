@@ -278,13 +278,16 @@ class FloorSelectorMotionUiTest {
         compose.waitForIdle()
         val minYellow = yellowColumns(slider.captureToImage().toPixelMap())
         assertTrue("最小位置不应露出黄色填充：$minYellow", minYellow.isEmpty())
-        // Rail and fill must start at the same x. A wider rail leaves a grey stub outside
-        // the fill that only the resting thumb could hide, and the thumb stops hiding it
-        // while pressed (it turns into transparent glass) and while a settle squeezes it.
+        // At progress=0 the fill has zero width; Compose 1.10.5 reports an empty node as
+        // Rect.Zero, so its left is 0 rather than the logical fill start. Compare the rail's
+        // logical start with the thumb centre instead. A wider rail would leave a grey stub
+        // outside the thumb centre that only the resting thumb could hide, and the thumb stops
+        // hiding it while pressed (transparent glass) or squeezed by a settle.
+        val minThumb = thumb.fetchSemanticsNode().boundsInRoot
         assertEquals(
-            "最小位置灰轨与填充应同起点，不留拇指中心外侧的灰轨",
+            "最小位置灰轨逻辑起点应与拇指中心重合",
             rail.fetchSemanticsNode().boundsInRoot.left,
-            fill.fetchSemanticsNode().boundsInRoot.left,
+            minThumb.center.x,
             tolerance
         )
 
@@ -294,8 +297,11 @@ class FloorSelectorMotionUiTest {
         assertTrue("最大位置应有黄色填充", yellowColumns(maxPixels).isNotEmpty())
         val bounds = slider.fetchSemanticsNode().boundsInRoot
         val thumbBounds = thumb.fetchSemanticsNode().boundsInRoot
+        // At max the fill has a non-zero width, so its bounds are valid to compare.
         // The resting thumb covers the end of the fill in the composed screenshot.
-        val fillEnd = fill.fetchSemanticsNode().boundsInRoot.right
+        val fillBounds = fill.fetchSemanticsNode().boundsInRoot
+        assertTrue("最大位置填充应为非零宽：$fillBounds", fillBounds.width > 0f)
+        val fillEnd = fillBounds.right
         assertEquals(
             "最大位置黄色填充终点应落在拇指中心",
             thumbBounds.center.x, fillEnd, tolerance
