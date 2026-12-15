@@ -271,12 +271,25 @@ class FloorSelectorMotionUiTest {
         val slider = compose.onNodeWithTag("range-end-slider")
         val thumb = compose.onNodeWithTag("liquid-slider-thumb", useUnmergedTree = true)
         val fill = compose.onNodeWithTag("liquid-slider-fill", useUnmergedTree = true)
+        val rail = compose.onNodeWithTag("liquid-slider-rail", useUnmergedTree = true)
         val tolerance = with(density) { 2.dp.toPx() }
 
         compose.runOnIdle { value = 0f }
         compose.waitForIdle()
         val minYellow = yellowColumns(slider.captureToImage().toPixelMap())
         assertTrue("最小位置不应露出黄色填充：$minYellow", minYellow.isEmpty())
+        // At progress=0 the fill has zero width; Compose 1.10.5 reports an empty node as
+        // Rect.Zero, so its left is 0 rather than the logical fill start. Compare the rail's
+        // logical start with the thumb centre instead. A wider rail would leave a grey stub
+        // outside the thumb centre that only the resting thumb could hide, and the thumb stops
+        // hiding it while pressed (transparent glass) or squeezed by a settle.
+        val minThumb = thumb.fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "最小位置灰轨逻辑起点应与拇指中心重合",
+            rail.fetchSemanticsNode().boundsInRoot.left,
+            minThumb.center.x,
+            tolerance
+        )
 
         compose.runOnIdle { value = 100f }
         compose.waitForIdle()
@@ -284,11 +297,20 @@ class FloorSelectorMotionUiTest {
         assertTrue("最大位置应有黄色填充", yellowColumns(maxPixels).isNotEmpty())
         val bounds = slider.fetchSemanticsNode().boundsInRoot
         val thumbBounds = thumb.fetchSemanticsNode().boundsInRoot
+        // At max the fill has a non-zero width, so its bounds are valid to compare.
         // The resting thumb covers the end of the fill in the composed screenshot.
-        val fillEnd = fill.fetchSemanticsNode().boundsInRoot.right
+        val fillBounds = fill.fetchSemanticsNode().boundsInRoot
+        assertTrue("最大位置填充应为非零宽：$fillBounds", fillBounds.width > 0f)
+        val fillEnd = fillBounds.right
         assertEquals(
             "最大位置黄色填充终点应落在拇指中心",
             thumbBounds.center.x, fillEnd, tolerance
+        )
+        assertEquals(
+            "最大位置灰轨与填充应同终点",
+            rail.fetchSemanticsNode().boundsInRoot.right,
+            fillEnd,
+            tolerance
         )
         val thumbRight = thumbBounds.right - bounds.left
         val leaked = (0 until maxPixels.width).filter { x ->
